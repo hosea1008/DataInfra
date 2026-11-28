@@ -1,4 +1,4 @@
-有一个数据管线，其核心是个PostgreSQL数据库，里面记录多个lerobot数据集的信息，一个dataset_name对应一个数据集，一个数据集包含一个或多个lerobot文件，这些文件真实存储在硬盘中，物理上一个lerobot文件实际上是一个目录内含多个子目录和文件，逻辑上一个lerobot文件包含一个或多个episodes。设计中管线的各个步骤通过数据库的status表里每行各列来做生产者-消费者的同步队列，status_statistic表只有一行提供各个步骤的完成量的统计，data表盛放具体的数据。还有版本相关的几个表来做数据处理的版本管理
+有一个数据管线，其核心是个PostgreSQL数据库，里面记录多个lerobot数据集的信息，一个dataset_name对应一个数据集，一个数据集包含一个或多个lerobot文件，这些文件真实存储在硬盘中，物理上一个lerobot文件实际上是一个目录内含多个子目录和文件(典型的lerobot内包含data meta videos子目录及其下内容物和一些文件)，逻辑上一个lerobot文件包含一个或多个episodes。设计中管线的各个步骤通过数据库的status表里每行各列来做生产者-消费者的同步队列，status_statistic表只有一行提供各个步骤的完成量的统计，data表盛放具体的数据。还有版本相关的几个表来做数据处理的版本管理
 
 版本管理的逻辑是，数据管线有多个步骤，每个步骤可能会做多个版本的处理，每个版本的处理可能生产多列信息写在data表里。用户创建版本时需要选择该版本从属于哪个步骤，以及指定版本号，给定该版本需要往data表里写入哪些新列。
 
@@ -10,9 +10,9 @@
 
 status表: 每行是一个lerobot，大部分的列是BOOL值，表征该lerobot的某个处理是否完成
     lerobot_uuid 类型是UUID，数据库里所有UUID列的类型都是UUID不是TEXT
-    create_time
+    create_time 创建时间的时间戳，数据库里的所有时间戳都使用北京时间
     dataset_name 数据集名，多个lerobot会同属一个数据集
-    lerobot_path
+    lerobot_path 具体lerobot指向的路径
     download_finish BOOL
     register_finish BOOL
     s_{step_key1}_v_{version_no1} BOOL
@@ -25,12 +25,12 @@ lerobot_episode表:  记录lerobot的一些信息以及从lerobot到episode的�
     lerobot_path lerobot文件在磁盘上的真实路径
     episode_count 该lerobot内有多少个episode
     episodes_uuid_list 该lerobot的uuid的列表，该值一般非常长
-    lerobot_meta lerobot文件的元信息
+    lerobot_meta lerobot文件的元信息，来自lerobot下meta/info.json，把该json里的内容原样放在这里
     dataset_name
-    top_cam_name lerobot的头部相机文件夹名
-    left_cam_name lerobot的左手相机文件夹名
-    right_cam_name lerobot的右手相机文件夹名
-    cam_name_list lerobot有的相机文件夹名列表
+    top_cam_name lerobot的头部相机文件夹名，从videos目录下的子目录名获得，这里指的是存放头部相机的视频的子目录名。不同lerobot有可能不一样
+    left_cam_name lerobot的左手相机文件夹名 lerobot的左手腕相机文件夹名，从videos目录下的子目录名获得，这里指的是存放头部相机的视频的子目录名。不同lerobot有可能不一样，也有可能没有腕部相机则为空
+    right_cam_name lerobot的右手相机文件夹名 lerobot的右手腕相机文件夹名，从videos目录下的子目录名获得，这里指的是存放头部相机的视频的子目录名。不同lerobot有可能不一样，也有可能没有腕部相机则为空
+    cam_name_list jsonb default '[]'::jsonb lerobot有的相机文件夹名列表，也就是videos目录下的所有子目录名
 
 status_statistic表: 只有一行，里面是count，记录每个步骤的完成数（多少个lerobot完成了某个步骤）
     download_finish
@@ -51,7 +51,7 @@ data表： 规模巨大，每一行是一个episode
     origin_video_frame_count 该episode的视频原始帧数
     has_wrist_cam  该episode是否有腕部相机
     has_body 该episode是否有身体数据
-    dataset_type 数据集类型（Ego, 真机，仿真等）
+    dataset_type 数据集类型（Ego, 真机，仿真等）VCHAR64
     s_{step_key1}_v_{version_no1}_c_{aaa}
     s_{step_key1}_v_{version_no2}_c_{bbb}
     s_{step_key2}_v_{version_no1}_c_{ccc}
@@ -65,7 +65,7 @@ step_key表  步骤键的表，因为每个版本创建时会让用户生成列�
 
 version_info表  记录版本信息的表，每行是一个版本信息
     version_key  版本key，格式是s_{step_key}_v_{version_no}
-    version_no  版本号，由用户自己给定
+    version_no  版本号，由用户自己给定，不一定是纯数字
     step_key  版本所属的step_key
     version_note  版本的注释，可选写入
     create_time

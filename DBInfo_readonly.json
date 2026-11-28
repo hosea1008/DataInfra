@@ -1,0 +1,16 @@
+{
+    "production_env": {
+        "host": "172.17.0.1",
+        "port": 5432,
+        "user": "reader",
+        "password": "postgres",
+        "dbname": "postgres"
+    },
+    "test_env": {
+        "host": "172.17.0.1",
+        "port": 5433,
+        "user": "reader",
+        "password": "postgres",
+        "dbname": "postgres"
+    }
+}
