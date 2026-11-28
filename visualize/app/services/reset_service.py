@@ -171,6 +171,10 @@ def execute_reset(pools: PoolManager, req: ResetExecuteRequest) -> ResetExecuteR
             copy_plan += [(t, uuids) for t in SAMPLED_TABLES]
             copied = {t: _copy_table(channels, t, u) for t, u in copy_plan if t in schema}
             statistic = _recompute_status_statistic(tcur)
+            tcur.execute("SELECT 1 FROM pg_roles WHERE rolname = 'reader'")
+            if tcur.fetchone():
+                tcur.execute("GRANT USAGE ON SCHEMA public TO reader")
+                tcur.execute("GRANT SELECT ON ALL TABLES IN SCHEMA public TO reader")
         tconn.commit()
     except Exception:
         tconn.rollback()

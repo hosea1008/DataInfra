@@ -1,0 +1,3 @@
+[submodule "DataInfraSDK"]
+	path = DataInfraSDK
+	url = git@github.com:hosea1008/DataInfraSDK.git
