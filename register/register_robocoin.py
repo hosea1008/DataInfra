@@ -116,12 +116,14 @@ def check_schema(cur):
     cur.execute("""
         SELECT table_name, column_name, udt_name, character_maximum_length, column_default
         FROM information_schema.columns WHERE table_schema = 'public' AND
-        (table_name, column_name) IN (('lerobot_episode','cam_name_list'), ('data','dataset_type'))
+        (table_name, column_name) IN (('lerobot_episode','cam_name_list'),
+                                        ('lerobot_episode','episodes_uuid_list'), ('data','dataset_type'))
     """)
     fields = {(t, c): (typ, size, default) for t, c, typ, size, default in cur}
     if (fields.get(("lerobot_episode", "cam_name_list")) != ("jsonb", None, "'[]'::jsonb")
+            or fields.get(("lerobot_episode", "episodes_uuid_list")) != ("jsonb", None, "'[]'::jsonb")
             or fields.get(("data", "dataset_type"), ())[:2] != ("varchar", 64)):
-        raise ValueError("生产表结构与 InfraDescription.md 不符，请先运行 manage/create_tables.py")
+        raise ValueError("生产表结构与注册脚本不符，请先运行 manage/create_tables.py")
 
 
 
@@ -142,8 +144,8 @@ def stage(cur, units):
         parent = uuid5(NAMESPACE_URL, f"{DATASET}/{unit.path.name}")
         ids = [str(uuid5(parent, str(index))) for index, _, _ in unit.episodes]
         cur.execute(f"""INSERT INTO stage_lerobot_episode ({MAPPING_COLUMNS})
-                        VALUES (%s,%s,%s,%s,%s::uuid[],%s,%s,%s,%s,%s)""",
-                    (str(parent), path, DATASET, len(ids), ids, Json(unit.info), HEAD,
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (str(parent), path, DATASET, len(ids), Json(ids), Json(unit.info), HEAD,
                      unit.left, unit.right, Json(unit.cameras)))
         rows = ((ep_id, str(parent), path, DATASET, index, unit.fps, frames / unit.fps,
                  frames, wrist, unit.has_body, DATASET_TYPE)
