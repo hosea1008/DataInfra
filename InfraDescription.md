@@ -49,6 +49,7 @@ data表： 规模巨大，每一行是一个episode
     origin_video_fps  该episode的视频原始fps
     origin_video_duration_s 该episode的视频原始时长，单位秒
     origin_video_frame_count INT4 NOT NULL，该episode的视频原始帧数
+    origin_task_desc TEXT，该 episode 的原始任务描述，可为空
     has_wrist_cam  该episode是否有腕部相机
     has_body 该episode是否有身体数据
     dataset_type 数据集类型（Ego, 真机，仿真等）VCHAR64

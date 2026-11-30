@@ -67,6 +67,7 @@ TABLES = {
         ("origin_video_fps", "double precision", "NOT NULL CHECK (origin_video_fps >= 0)"),
         ("origin_video_duration_s", "double precision", "NOT NULL CHECK (origin_video_duration_s >= 0)"),
         ("origin_video_frame_count", "integer", "NOT NULL CHECK (origin_video_frame_count >= 0)"),
+        ("origin_task_desc", "text", ""),
         ("has_wrist_cam", "boolean", ""),
         ("has_body", "boolean", ""),
         ("dataset_type", "character varying(64)", ""),
@@ -137,6 +138,9 @@ def migrate_registration_columns(cur, table, columns):
     changes = []
     for name, dtype, extra in columns:
         if name not in actual:
+            if (table, name) == ("data", "origin_task_desc"):
+                changes.append(sql.SQL("ADD COLUMN {} {}").format(sql.Identifier(name), sql.SQL(dtype)))
+                continue
             raise ValueError(f"public.{table} 缺少列 {name}")
         typ, required, default = actual[name]
         col = sql.Identifier(name)
