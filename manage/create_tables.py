@@ -82,7 +82,7 @@ TABLES = {
         ("step_key", "text", "NOT NULL"),
         ("version_note", "text", ""),
         ("create_time", "timestamp with time zone", "NOT NULL DEFAULT CURRENT_TIMESTAMP"),
-        ("created_data_columns", "text[]", "NOT NULL DEFAULT '{}'::text[]"),
+        ("created_data_columns", "jsonb", "NOT NULL DEFAULT '[]'::jsonb"),
     ],
     "column_info": [
         ("column_key", "text", "PRIMARY KEY"),
@@ -145,6 +145,7 @@ def migrate_registration_columns(cur, table, columns):
             if (table, name, typ) in {
                 ("lerobot_episode", "episodes_uuid_list", "uuid[]"),
                 ("lerobot_episode", "cam_name_list", "text[]"),
+                ("version_info", "created_data_columns", "text[]"),
             }:
                 changes.append(alter + sql.SQL("DROP DEFAULT"))
                 changes.append(alter + sql.SQL("TYPE jsonb USING to_jsonb({})").format(col))

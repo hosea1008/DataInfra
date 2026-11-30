@@ -77,7 +77,7 @@ CREATE TABLE version_info (
     step_key             text,
     version_note         text,
     create_time          timestamptz,
-    created_data_columns text
+    created_data_columns jsonb NOT NULL DEFAULT '[]'::jsonb
 );
 
 CREATE TABLE column_info (
@@ -201,9 +201,9 @@ INSERT INTO step_key (step_key, create_time, step_explain) VALUES
     ('step_b', now(), '示例步骤B：语义打标');
 
 INSERT INTO version_info (version_key, version_no, step_key, version_note, create_time, created_data_columns) VALUES
-    ('s_step_a_v_1', 1, 'step_a', 'v1：初版打分',       now(), '[score, label]'),
-    ('s_step_a_v_2', 2, 'step_a', 'v2：打分算法升级',   now(), '[score]'),
-    ('s_step_b_v_1', 1, 'step_b', 'v1：初版打标',       now(), '[tag]');
+    ('s_step_a_v_1', 1, 'step_a', 'v1：初版打分',       now(), '["score", "label"]'),
+    ('s_step_a_v_2', 2, 'step_a', 'v2：打分算法升级',   now(), '["score"]'),
+    ('s_step_b_v_1', 1, 'step_b', 'v1：初版打标',       now(), '["tag"]');
 
 INSERT INTO column_info (column_key, column_name, step_key, version_no, column_note, create_time) VALUES
     ('s_step_a_v_1_c_score', 'score', 'step_a', 1, '[numeric] 质量分数',   now()),

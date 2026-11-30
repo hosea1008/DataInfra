@@ -102,7 +102,7 @@ def _fetch_versions(cur, version_keys: list[str]) -> dict[str, dict]:
 
 
 def _created_column_names(raw) -> list[str]:
-    """Accept array/JSON-like or the documented '[aaa, bbb]' text format."""
+    """Read the JSONB array, also accepting legacy text lists."""
     if isinstance(raw, (list, tuple)):
         parts = raw
     elif isinstance(raw, str):

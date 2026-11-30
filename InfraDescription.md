@@ -69,7 +69,7 @@ version_info表  记录版本信息的表，每行是一个版本信息
     step_key  版本所属的step_key
     version_note  版本的注释，可选写入
     create_time
-    created_data_columns  该版本会往data表里写入哪些列（这里记录的是用户给的原始列名列表比如[aaa, bbb]，但实际data表里的列名是s_{step_key}_v_{version_no}_c_{aaa}, s_{step_key}_v_{version_no}_c_{bbb}）
+    created_data_columns  JSONB NOT NULL DEFAULT '[]'::jsonb，按声明顺序保存列名。该版本会往data表里写入哪些列（这里记录的是用户给的原始列名列表比如[aaa, bbb]，但实际data表里的列名是s_{step_key}_v_{version_no}_c_{aaa}, s_{step_key}_v_{version_no}_c_{bbb}）
 
 column_info表   记录每个列的信息
     column_key  s_{step_key}_v_{version_no}_c_{aaa}类似这样，data表里真正的列名
