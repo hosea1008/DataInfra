@@ -62,11 +62,11 @@ TABLES = {
         ("create_time", "timestamp with time zone", "NOT NULL DEFAULT CURRENT_TIMESTAMP"),
         ("lerobot_uuid", "uuid", ""),
         ("lerobot_path", "text", "NOT NULL"),
-        ("in_lerobot_episode_id", "bigint", "NOT NULL CHECK (in_lerobot_episode_id >= 0)"),
+        ("in_lerobot_episode_id", "integer", "NOT NULL CHECK (in_lerobot_episode_id >= 0)"),
         ("dataset_name", "text", "NOT NULL"),
         ("origin_video_fps", "double precision", "NOT NULL CHECK (origin_video_fps >= 0)"),
         ("origin_video_duration_s", "double precision", "NOT NULL CHECK (origin_video_duration_s >= 0)"),
-        ("origin_video_frame_count", "bigint", "CHECK (origin_video_frame_count >= 0)"),
+        ("origin_video_frame_count", "integer", "NOT NULL CHECK (origin_video_frame_count >= 0)"),
         ("has_wrist_cam", "boolean", ""),
         ("has_body", "boolean", ""),
         ("dataset_type", "character varying(64)", ""),
@@ -95,13 +95,13 @@ TABLES = {
 }
 
 
-def choose_database(config_path):
+def choose_database(config_path, prompt="请选择要建立基础表的数据库："):
     with config_path.open(encoding="utf-8") as file:
         config = json.load(file)
     if not isinstance(config, dict) or not config:
         raise ValueError("DBInfo.json 必须是非空的数据库配置对象")
     names = list(config)
-    print("请选择要建立基础表的数据库：")
+    print(prompt)
     for index, name in enumerate(names, 1):
         entry = config[name]
         if not isinstance(entry, dict):
@@ -157,7 +157,8 @@ def migrate_registration_columns(cur, table, columns):
                 changes.append(alter + sql.SQL("TYPE varchar(64)"))
             elif (table, name, typ) in {
                 ("lerobot_episode", "episode_count", "bigint"),
-                ("data", "in_lerobot_episode_id", "integer"),
+                ("data", "in_lerobot_episode_id", "bigint"),
+                ("data", "origin_video_frame_count", "bigint"),
                 ("data", "origin_video_fps", "real"),
                 ("data", "origin_video_duration_s", "real"),
             }:
