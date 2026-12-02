@@ -318,6 +318,17 @@ def test_execute_is_rerunnable(client):
         )
         assert resp.status_code == 200
         assert resp.json()["ok"] is True
+        with _db("test") as conn, conn.cursor() as cur:
+            cur.execute("SET LOCAL ROLE reader")
+            cur.execute("SELECT has_schema_privilege('public','USAGE'), "
+                        "has_schema_privilege('public','CREATE')")
+            assert cur.fetchone() == (True, False)
+            for table in KNOWN_TABLES:
+                cur.execute(sql.SQL("SELECT 1 FROM {} LIMIT 1").format(sql.Identifier("public", table)))
+                cur.execute("SELECT has_table_privilege(%s,'INSERT,UPDATE,DELETE,TRUNCATE') "
+                            "OR has_any_column_privilege(%s,'INSERT,UPDATE')",
+                            (f"public.{table}", f"public.{table}"))
+                assert cur.fetchone() == (False,), table
 
 
 def test_env_targets_equal_compares_host_port_dbname():
