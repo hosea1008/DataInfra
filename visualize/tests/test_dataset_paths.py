@@ -85,7 +85,7 @@ class FakePools:
                     [('small', '/not-mounted/small/robot')])
 
 
-def test_api_sampling_cache_and_refresh():
+def test_api_sampling_cache_and_refresh(monkeypatch):
     clear_cache()
     app = create_app()
     pools = FakePools()
@@ -93,10 +93,11 @@ def test_api_sampling_cache_and_refresh():
     with TestClient(app) as client:
         # Lifespan installs real pools; replace after entering without touching DB.
         app.state.pools = pools
+        monkeypatch.setattr(app.state.sync_jobs, 'location', lambda **kw: {'zone': 'blue'})
         first = client.get('/api/stats/dataset-paths')
         assert first.status_code == 200
         body = first.json()
-        assert body['sample_size'] == 20
+        assert body['zone'] == 'blue' and body['sample_size'] == 20
         assert [(row['dataset_name'], row['sample_count']) for row in body['items']] == [('large', 20), ('small', 1)]
         assert body['items'][0]['dataset_path'] == '/not-mounted/dataset'
         assert body['items'][0]['resolved_path'] is None
@@ -111,9 +112,10 @@ def test_api_sampling_cache_and_refresh():
     clear_cache()
 
 
-def test_api_with_mock_postgres(client):
+def test_api_with_mock_postgres(client, monkeypatch):
     """Exercise the real named psycopg2 cursor and production reader connection."""
     clear_cache()
+    monkeypatch.setattr(client.app.state.sync_jobs, 'location', lambda **kw: {'zone': 'blue'})
     response = client.get('/api/stats/dataset-paths?refresh=1')
     assert response.status_code == 200
     body = response.json()
@@ -135,3 +137,31 @@ def test_absolute_link_target(tmp_path):
     assert resolved == str(target)
     assert links[0].target == str(target)
     assert not warnings
+
+def test_yellow_remaps_each_sample_and_preserves_suffix(tmp_path):
+    real = tmp_path / 'real'
+    (real / 'group/a').mkdir(parents=True)
+    entry = tmp_path / 'entry'
+    entry.symlink_to(real)
+    paths = ['/blue/root/group/a', '/blue/root/b', '/blue/root/c']
+    item = service.summarize_paths('ds', paths, blue=False)
+    service.verify_yellow(item, paths, {('ds', path): str(entry) for path in paths[:2]})
+    assert item.dataset_path == '/blue/root'
+    matched, broken = item.yellow_checks
+    assert matched.mapped_path == str(entry / 'group/a')
+    assert matched.resolved_path == str(real / 'group/a')
+    assert matched.links[0].path == str(entry)
+    assert broken.resolved_path is None and broken.warnings
+    assert '1/3' in item.verification and '不代表数据库' in item.verification
+    assert any('1 条样本缺少' in w for w in item.warnings)
+
+
+def test_yellow_missing_roots_never_inspects_filesystem(monkeypatch):
+    def unexpected(path):
+        raise AssertionError(f'unexpected lookup {path}')
+    monkeypatch.setattr(service, 'trace_path', unexpected)
+    for mappings in (None, {}, {('ds', '/blue/root/a'): '  '}):
+        paths = ['/blue/root/a']
+        item = service.summarize_paths('ds', paths, blue=False)
+        service.verify_yellow(item, paths, mappings)
+        assert not item.yellow_checks and '黄区未查找' in item.verification

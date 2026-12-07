@@ -7,7 +7,7 @@ default, so partial payloads still validate.
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -190,6 +190,14 @@ class DatasetPathLink(BaseModel):
     target: str
 
 
+class YellowPathCheck(BaseModel):
+    root: str
+    mapped_path: str
+    resolved_path: str | None
+    links: list[DatasetPathLink]
+    warnings: list[str]
+
+
 class DatasetPathItem(BaseModel):
     dataset_name: str | None = None
     sample_count: int
@@ -197,9 +205,12 @@ class DatasetPathItem(BaseModel):
     resolved_path: str | None = None
     links: list[DatasetPathLink] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    yellow_checks: list[YellowPathCheck] = Field(default_factory=list)
+    verification: str = ""
 
 
 class DatasetPathsResponse(BaseModel):
+    zone: Literal["blue", "yellow"]
     cached_at: datetime
     sample_size: int = 20
     items: list[DatasetPathItem] = Field(default_factory=list)

@@ -11,6 +11,7 @@ fast "刷新" path); ``exact=1`` recomputes with a full unsampled scan (implies
 refresh, the slow "全量统计" path).
 """
 
+from subprocess import TimeoutExpired
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -76,4 +77,8 @@ def column_distribution(
 @router.get("/dataset-paths", response_model=DatasetPathsResponse)
 def dataset_paths(request: Request, refresh: bool = False) -> DatasetPathsResponse:
     """Sample production status paths, cached for 600 s; refresh re-samples."""
-    return dataset_path_service.get_dataset_paths(request.app.state.pools, refresh)
+    try:
+        zone = request.app.state.sync_jobs.location(refresh=refresh)["zone"]
+    except (OSError, RuntimeError, TimeoutExpired) as exc:
+        raise HTTPException(503, detail=f"无法判定黄蓝区：{exc}") from exc
+    return dataset_path_service.get_dataset_paths(request.app.state.pools, refresh, zone=zone)
