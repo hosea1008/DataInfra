@@ -53,6 +53,7 @@ function qs(params) {
 export const api = {
   syncStatus: () => request("/api/sync/status", {cache: "no-store"}),
   syncStart: (payload) => post("/api/sync/start", payload),
+  syncDiagnose: (payload) => post("/api/sync/diagnose", payload),
   /** GET /api/health -> {status, envs:{production,test}, time} */
   health: () => request("/api/health"),
 

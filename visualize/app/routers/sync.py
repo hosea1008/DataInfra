@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -7,14 +8,17 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
 
-class StartSync(BaseModel):
+class SyncCredentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["backup", "restore"]
     ak: SecretStr = SecretStr("")
     sk: SecretStr = SecretStr("")
     proxy_url: str | None = None
     proxy_username: SecretStr = SecretStr("")
     proxy_password: SecretStr = SecretStr("")
+
+
+class StartSync(SyncCredentials):
+    action: Literal["backup", "restore"]
     confirmed: bool = False
 
 
@@ -27,8 +31,8 @@ def status(request: Request, response: Response):
         raise HTTPException(503, detail=str(exc)) from exc
 
 
-@router.post("/start", status_code=202)
-def start(request: Request, body: StartSync):
+@contextmanager
+def checked_request(request):
     origin = request.headers.get("origin")
     if (
         origin
@@ -37,7 +41,32 @@ def start(request: Request, body: StartSync):
     ):
         raise HTTPException(403, detail="请从当前面板发起操作")
     try:
-        request.app.state.sync_jobs.start(
+        yield request.app.state.sync_jobs
+    except BlockingIOError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+
+
+@router.post("/diagnose")
+def diagnose(request: Request, body: SyncCredentials, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    with checked_request(request) as jobs:
+        return jobs.diagnose(
+            body.ak.get_secret_value(),
+            body.sk.get_secret_value(),
+            body.proxy_url,
+            body.proxy_username.get_secret_value(),
+            body.proxy_password.get_secret_value(),
+        )
+
+
+@router.post("/start", status_code=202)
+def start(request: Request, body: StartSync):
+    with checked_request(request) as jobs:
+        jobs.start(
             body.action,
             body.ak.get_secret_value(),
             body.sk.get_secret_value(),
@@ -46,10 +75,4 @@ def start(request: Request, body: StartSync):
             body.proxy_username.get_secret_value(),
             body.proxy_password.get_secret_value(),
         )
-    except BlockingIOError as exc:
-        raise HTTPException(409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(400, detail=str(exc)) from exc
-    except (OSError, RuntimeError) as exc:
-        raise HTTPException(503, detail=str(exc)) from exc
     return {"accepted": True}

@@ -202,3 +202,59 @@ def test_obs_sends_authenticated_connect_to_custom_proxy():
         for target, auth in tunnels
     )
     assert OIDC._proxy_password != password
+
+
+def test_yellow_diagnostic_during_restore(client, monkeypatch):
+    jobs = client.app.state.sync_jobs
+    monkeypatch.setattr(jobs, "location", lambda **kwargs: {"zone": "yellow"})
+    running = {"state": "running", "action": "restore"}
+    monkeypatch.setattr(jobs, "job", running)
+    payload = {
+        "ak": "fixture-ak",
+        "sk": "fixture-sk",
+        "proxy_username": "tester",
+        "proxy_password": "p@ss",
+    }
+    route = "/api/sync/diagnose"
+    assert (
+        client.post(
+            route, json=payload, headers={"sec-fetch-site": "cross-site"}
+        ).status_code
+        == 403
+    )
+
+    class Proxy(BaseHTTPRequestHandler):
+        def do_CONNECT(self):
+            self.send_error(407)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Proxy) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            payload["proxy_url"] = f"http://127.0.0.1:{server.server_port}"
+            result = client.post(route, json=payload)
+        finally:
+            server.shutdown()
+            worker.join()
+    assert result.status_code == 200 and not result.json()["ok"]
+    assert "407" in result.text and "TCP 已连接" in result.text
+    assert all(secret not in result.text for secret in list(payload.values())[:4])
+    assert jobs.job is running
+    monkeypatch.setattr(jobs, "location", lambda **kwargs: {"zone": "blue"})
+    assert client.post(route, json=payload).status_code == 400
+
+
+def test_diagnostic_deadline_preserves_stage_and_releases_lock(monkeypatch):
+    jobs = sync.SyncJobs(Mock())
+    monkeypatch.setattr(jobs, "location", lambda **kwargs: {"zone": "yellow"})
+
+    def stall(args, **kwargs):
+        raise sync.subprocess.TimeoutExpired(args, kwargs["timeout"], output=b"TLS\n")
+
+    monkeypatch.setattr(sync.subprocess, "run", stall)
+    report = jobs.diagnose("ak", "sk", None, "user", "pw")
+    assert not report["ok"] and report["logs"][0] == "TLS"
+    assert "25 秒" in report["logs"][-1] and not jobs.diagnostic_lock.locked()

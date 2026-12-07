@@ -1,11 +1,13 @@
 """One background sync per panel. The browser can reconnect independently of the databases."""
 
 import fcntl
+import json
 import logging
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -23,6 +25,17 @@ from manage import database_backup as db
 PROBES = ("7.150.2.73", "10.69.193.99")
 NAMES = {"postgres16": "production_env", "postgres16_testenv": "test_env"}
 DEFAULT_RESTORE_PROXY = "http://szxmwg12-ga.huawei.com:8080"
+
+
+def obs_config(ak, sk):
+    cfg = db.load_obs_config(db.ROOT / ".env", require_keys=False, consume_env=False)
+    if bool(ak) != bool(sk):
+        raise ValueError("请同时填写临时 AK 和 SK")
+    if ak:
+        cfg.update(OBS_AK=ak, OBS_SK=sk)
+    if not cfg["OBS_AK"] or not cfg["OBS_SK"]:
+        raise ValueError("请填写本次操作的 OBS 凭据")
+    return cfg
 
 
 def restore_proxy(address, username, password):
@@ -133,6 +146,7 @@ class SyncJobs:
         db.LOG.setLevel(logging.INFO)
         self.lock = threading.RLock()
         self.probe_lock = threading.Lock()
+        self.diagnostic_lock = threading.Lock()
         self.zone = {}
         self.checked = 0
         self.job = None
@@ -189,15 +203,7 @@ class SyncJobs:
             )
         elif proxy_url is not None or proxy_username or proxy_password:
             raise ValueError("蓝区备份直连 OBS，请移除代理设置")
-        cfg = db.load_obs_config(
-            db.ROOT / ".env", require_keys=False, consume_env=False
-        )
-        if bool(ak) != bool(sk):
-            raise ValueError("请同时填写临时 AK 和 SK")
-        if ak:
-            cfg.update(OBS_AK=ak, OBS_SK=sk)
-        if not cfg["OBS_AK"] or not cfg["OBS_SK"]:
-            raise ValueError("请填写本次操作的 OBS 凭据")
+        cfg = obs_config(ak, sk)
         with self.lock:
             if self.job and self.job["state"] == "running":
                 raise BlockingIOError("已有同步任务进行中")
@@ -214,8 +220,45 @@ class SyncJobs:
                 target=self.execute, args=(action, cfg, proxy), daemon=True
             ).start()
 
+    def diagnose(self, ak, sk, proxy_url, proxy_username, proxy_password):
+        if self.location(refresh=True)["zone"] != "yellow":
+            raise ValueError("仅黄区支持代理连通性诊断")
+        proxy = restore_proxy(
+            DEFAULT_RESTORE_PROXY if proxy_url is None else proxy_url,
+            proxy_username,
+            proxy_password,
+        )
+        cfg = obs_config(ak, sk)
+        if not self.diagnostic_lock.acquire(blocking=False):
+            raise BlockingIOError("已有 OBS 诊断进行中")
+        try:
+            # A process deadline also bounds DNS resolution and SDK negotiation.
+            result = subprocess.run(
+                [sys.executable, "-m", "manage.obs_diagnostic"],
+                cwd=db.ROOT,
+                input=json.dumps((cfg, proxy)).encode(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=25,
+                check=False,
+            )
+            lines = result.stdout.decode(errors="replace").splitlines()
+            if not lines:
+                lines.append("诊断程序未返回结果，请检查面板部署和 Python 依赖")
+            return {"ok": result.returncode == 0, "logs": lines}
+        except subprocess.TimeoutExpired as exc:
+            lines = (exc.stdout or b"").decode(errors="replace").splitlines()
+            return {
+                "ok": False,
+                "logs": [*lines, "达到诊断总时限 25 秒，已终止本次检查"],
+            }
+        finally:
+            self.diagnostic_lock.release()
+
     def progress(self, label, percent):
         with self.lock:
+            if self.job["stage"] != label:
+                self.job["stage_started"] = int(time.time())
             self.job.update(stage=label, percent=percent)
 
     def execute(self, action, cfg, proxy):
@@ -249,10 +292,16 @@ class SyncJobs:
                 if action == "restore"
                 else Path(os.getenv("DATAINFRA_LOCK_DIR", "/run/lock"))
             )
+            if action == "restore":
+                db.report_stage("打开黄区存储目录并获取恢复锁")
             with (lock_dir / ".datainfra-database.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if action == "restore":
+                    db.report_stage("初始化 OBS 客户端、代理和 CA 证书包")
                 store = db.Store(cfg, proxy=proxy)
                 try:
+                    if action == "restore":
+                        db.report_stage("创建本次恢复的本地临时目录")
                     with tempfile.TemporaryDirectory(
                         dir=work_dir, prefix="datainfra-"
                     ) as tmp:

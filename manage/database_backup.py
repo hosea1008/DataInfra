@@ -30,6 +30,12 @@ LOG = logging.getLogger("datainfra")
 progress_observer = ContextVar("progress_observer", default=None)
 
 
+def report_stage(label):
+    if observer := progress_observer.get():
+        observer(label, None)
+    LOG.info("%s", label)
+
+
 class Progress:
     """Render live frames only on a terminal and log one result per step."""
 
@@ -390,6 +396,7 @@ def prepare_restore(store, work, stamp, entry, stage):
     relative = Path(entry["pgdata"])
     if relative.is_absolute() or not relative.parts or ".." in relative.parts:
         raise ValueError(f"{name} 的 PGDATA 无效")
+    report_stage(f"检查 {name} 的 Docker 镜像")
     ensure_image(entry)
     archive = work / (name + ".tar.gz")
     store.download(stamp, archive)
@@ -520,6 +527,7 @@ def cleanup_old(state):
 
 def restore(store, work, panel_hook=None):
     panel = panel_hook or visualize
+    report_stage("检查黄区存储挂载和上次恢复记录")
     if not TARGET_PARENT.is_dir():
         raise ValueError(f"目标存储目录尚未挂载或无法访问：{TARGET_PARENT}")
     # Sibling staging permits same-filesystem rename and rollback of both fixed paths.
@@ -529,6 +537,7 @@ def restore(store, work, panel_hook=None):
             raise ValueError("恢复临时目录不能位于待切换或清理的目录中")
     journal = stage / "state.json"
     if stage.exists():
+        report_stage("检查并处理上次恢复的暂存目录")
         if not journal.is_file():
             raise RuntimeError(f"暂存目录缺少状态文件，请核对 {stage}")
         state = json.loads(journal.read_text())
@@ -553,6 +562,7 @@ def restore(store, work, panel_hook=None):
     marker = work / "complete.json"
     store.download(stamp, marker)
     manifest = json.loads(marker.read_text())
+    report_stage("核对目标 Docker 实例、旧容器和挂载目录")
     engine = capture("docker", "info", "--format", "{{.ID}}")
     if not engine or manifest["source_engine"] == engine:
         raise ValueError("请在目标环境运行恢复脚本，源和目标 Docker 实例必须不同")
@@ -735,6 +745,13 @@ class Store:
                 self.client.proxy_username,
                 self.client.proxy_password,
             ) = proxy
+            LOG.info(
+                "OBS 代理 %s:%s，网络读写超时 %s 秒，SDK 最多重试 %s 次",
+                self.client.proxy_host,
+                self.client.proxy_port,
+                self.client.timeout,
+                self.client.max_retry_count,
+            )
 
     @staticmethod
     def check(response):
@@ -787,7 +804,12 @@ class Store:
         )
         marker = None
         latest = ""
+        page_number = 0
         while True:
+            page_number += 1
+            report_stage(
+                f"通过 OBS 列举 {self.prefix}（第 {page_number} 页），查找完整备份"
+            )
             page = self.check(
                 self.client.listObjects(self.bucket, prefix=self.prefix, marker=marker)
             )
