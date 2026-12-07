@@ -276,7 +276,7 @@ class SyncJobs:
                 input=json.dumps((cfg, proxy)).encode(),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                timeout=25,
+                timeout=75,
                 check=False,
             )
             lines = result.stdout.decode(errors="replace").splitlines()
@@ -287,7 +287,7 @@ class SyncJobs:
             lines = (exc.stdout or b"").decode(errors="replace").splitlines()
             return {
                 "ok": False,
-                "logs": [*lines, "达到诊断总时限 25 秒，已终止本次检查"],
+                "logs": [*lines, "达到诊断总时限 75 秒，已终止本次检查"],
             }
         finally:
             self.diagnostic_lock.release()
@@ -334,7 +334,7 @@ class SyncJobs:
             with (lock_dir / ".datainfra-database.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if action == "restore":
-                    db.report_stage("初始化 OBS 客户端、代理和 CA 证书包")
+                    db.report_stage("初始化黄区 OBS 客户端和代理")
                 store = db.Store(cfg, proxy=proxy)
                 try:
                     if action == "restore":

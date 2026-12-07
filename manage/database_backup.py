@@ -729,22 +729,24 @@ class Store:
         import certifi
         from obs import ObsClient
 
-        cafile = ssl.get_default_verify_paths().cafile or certifi.where()
         if proxy:
-            cafile = (
-                os.getenv("REQUESTS_CA_BUNDLE")
-                or os.getenv("CURL_CA_BUNDLE")
-                or os.getenv("SSL_CERT_FILE")
-                or certifi.where()
+            options = dict(
+                use_http_conns=True,
+                trust_env=True,
+                timeout=30,
+                max_retry_count=1,
+                ssl_verify=False,
             )
+        else:
+            options = {
+                "ssl_verify": ssl.get_default_verify_paths().cafile or certifi.where()
+            }
         self.bucket = config["OBS_BUCKET"]
         self.client = ObsClient(
             access_key_id=config["OBS_AK"],
             secret_access_key=config["OBS_SK"],
             server=config["OBS_ENDPOINT"],
-            ssl_verify=cafile,
-            use_http_conns=bool(proxy),
-            trust_env=bool(proxy),
+            **options,
         )
         if proxy:
             from base64 import b64encode
@@ -761,7 +763,6 @@ class Store:
                 # the proxy receives its credentials, including UTF-8 passwords.
                 def send(self, request, **kwargs):
                     kwargs["proxies"] = {"http": proxy_url, "https": proxy_url}
-                    kwargs["verify"] = cafile
                     return super().send(request, **kwargs)
 
                 def proxy_headers(self, proxy):

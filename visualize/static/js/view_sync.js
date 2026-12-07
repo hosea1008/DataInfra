@@ -124,7 +124,7 @@ async function diagnose() {
   if (current?.zone !== "yellow" || diagnosing || !ui.proxyUrl.form.reportValidity()) return;
   diagnosing = ui.diagnosticButton.disabled = true;
   ui.diagnosticLog.hidden = false;
-  ui.diagnosticLog.textContent = "正在从黄区面板通过当前代理检查 OBS。网络检查限时 25 秒。";
+  ui.diagnosticLog.textContent = "正在从黄区面板通过当前代理检查 OBS。网络检查限时 75 秒。";
   try {
     const result = await api.syncDiagnose(credentials());
     ui.diagnosticLog.textContent = [result.ok ? "诊断通过" : "诊断失败", ...result.logs].join("\n");

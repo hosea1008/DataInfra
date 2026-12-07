@@ -192,6 +192,8 @@ def test_obs_sends_authenticated_connect_to_custom_proxy():
         }
         store = sync.db.Store(config, proxy=proxy)
         try:
+            assert store.client.ssl_verify is False
+            assert (store.client.timeout, store.client.max_retry_count) == (30, 1)
             store.client.max_retry_count = 0
             with pytest.raises(Exception, match="407"):
                 store.latest()
@@ -260,7 +262,7 @@ def test_diagnostic_deadline_preserves_stage_and_releases_lock(monkeypatch):
     monkeypatch.setattr(sync.subprocess, "run", stall)
     report = jobs.diagnose("ak", "sk", None, "user", "pw")
     assert not report["ok"] and report["logs"][0] == "TLS"
-    assert "25 秒" in report["logs"][-1] and not jobs.diagnostic_lock.locked()
+    assert "75 秒" in report["logs"][-1] and not jobs.diagnostic_lock.locked()
 
 
 def test_authenticated_proxy_from_http_env(client, monkeypatch):

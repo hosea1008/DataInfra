@@ -12,7 +12,7 @@
 
 恢复页通过 HTTP 代理访问 OBS。默认代理地址为 `http://szxmwg12-ga.huawei.com:8080`，可以修改。分别输入代理用户名和密码，密码中的 `@`、`:`、`%` 等字符按原样填写。浏览器可通过密码管理器保存并自动填充这两项。面板服务仅在本次恢复任务中使用代理凭据。蓝区备份直接连接 OBS。
 
-如果之前的下载脚本使用带账号密码的 `HTTP_PROXY` 或 `HTTPS_PROXY`，在同一个 shell 启动面板即可。恢复页会显示代理地址，用户名和密码都留空即可沿用启动环境的凭据。手动填写的凭据仅用于当前操作。恢复和诊断共用 OBS SDK 的 Requests 传输（`use_http_conns=True`、`trust_env=True`）。
+如果之前的下载脚本使用带账号密码的 `HTTP_PROXY` 或 `HTTPS_PROXY`，在同一个 shell 启动面板即可。恢复页会显示代理地址，用户名和密码都留空即可沿用启动环境的凭据。手动填写的凭据仅用于当前操作。恢复和诊断共用 OBS SDK 的 Requests 传输（`use_http_conns=True`、`trust_env=True`）。黄区使用 HTTPS，按该区配置跳过服务端证书校验，单次网络超时 30 秒，最多重试一次。
 
 将完整仓库部署到 Docker 宿主机，在面板的 Python 环境安装 `visualize/requirements.txt`，按目标环境填写根目录的 `DBInfo.json`，从该环境运行 `start_visualize.sh`。面板进程需要操作本机 Docker 和目标挂载目录的权限。生产库容器为 `postgres16`，映射 `/efs-mi-east4-hpc/l00572796/BlueZoneDataPipelineDB`，测试库为 `postgres16_testenv`，映射 `/efs-mi-east4-hpc/l00572796/BludZoneDBTestEnv`。
 
@@ -22,14 +22,4 @@
 
 “任务状态”显示当前步骤、本步耗时和总耗时。若停在“打开黄区存储目录并获取恢复锁”，先检查目标挂载。若停在“通过 OBS 列举”，页面会标出正在请求的页数，此时可点击“诊断 OBS 连通性”。
 
-诊断从面板主机发起，使用表单当前的代理和 OBS 凭据。临时 AK/SK 在提交恢复后会清空，如需复测同一对临时凭据，请重新填写。诊断可在恢复前或恢复期间运行，独立于恢复任务，只读列举备份前缀下最多一个对象。结果显示实际使用的代理、CA 文件和 SDK 签名列举请求的结果。代理 407 表示代理认证失败，OBS 403 可结合错误码和 requestId 排查凭据及列举权限。网络检查总时限为 25 秒，超时时保留已完成步骤和最后等待的位置。
-
-### 黄区出现 `unable to get local issuer certificate`
-
-这表示面板进程无法验证通过代理收到的 HTTPS 证书链。请让黄区网络管理员确认这条链的签发机构，并提供包含受信任根 CA 和所需中间 CA 的 PEM 证书包，或由管理员补齐代理发送的中间证书。
-
-如果之前的下载环境已经配置证书包，可以直接沿用。黄区客户端依次使用 `REQUESTS_CA_BUNDLE`、`CURL_CA_BUNDLE`、`SSL_CERT_FILE`，均未设置时使用 Requests 默认的 certifi 证书包。单独指定时，从仓库根目录启动面板：
-
-```bash
-REQUESTS_CA_BUNDLE=/实际路径/obs-ca-bundle.pem bash ./start_visualize.sh
-```
+诊断从面板主机发起，使用表单当前的代理和 OBS 凭据。临时 AK/SK 在提交恢复后会清空，如需复测同一对临时凭据，请重新填写。诊断可在恢复前或恢复期间运行，独立于恢复任务，只读列举备份前缀下最多一个对象。结果显示实际使用的代理和 SDK 签名列举请求的结果。代理 407 表示代理认证失败，OBS 403 可结合错误码和 requestId 排查凭据及列举权限。网络检查总时限为 75 秒，超时时保留已完成步骤和最后等待的位置。

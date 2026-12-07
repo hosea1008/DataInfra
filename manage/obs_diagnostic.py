@@ -13,9 +13,8 @@ def diagnose(config, proxy, log):
     log(f"通过 HTTP 代理 {proxy[0]}:{proxy[1]} 连接 OBS")
     with closing(Store(config, proxy=proxy)) as store:
         client = store.client
-        client.timeout, client.max_retry_count = 5, 0
         log(
-            f"使用恢复客户端列举 obs://{store.bucket}/{store.prefix}（最多 1 个对象），CA 文件 {client.ssl_verify}"
+            f"使用恢复客户端列举 obs://{store.bucket}/{store.prefix}（最多 1 个对象），网络超时 {client.timeout} 秒，最多重试 {client.max_retry_count} 次"
         )
         result = client.listObjects(store.bucket, prefix=store.prefix, max_keys=1)
         elapsed = time.monotonic() - start
@@ -36,9 +35,7 @@ if __name__ == "__main__":
         success = diagnose(config, proxy, lambda line: print(line, flush=True))
     except Exception as exc:  # noqa: BLE001 -- SDK wraps Requests exceptions, which can contain credentials
         reason = str(exc).lower()
-        if "certificate_verify_failed" in reason:
-            print("OBS TLS 验证失败，请核对面板启动环境的 CA 证书包。")
-        elif "407" in reason and "proxy" in reason:
+        if "407" in reason and "proxy" in reason:
             print("代理拒绝 CONNECT，HTTP 407，请核对代理用户名和密码。")
         elif "timed out" in reason:
             print("连接或读取 OBS 超时。")
