@@ -58,6 +58,9 @@ def test_web_job_survives_refresh(client, monkeypatch, tmp_path, zone):
             cfg.append((config, proxy))
             self.client = Mock()
 
+        def close(self):
+            self.client.close()
+
     monkeypatch.setattr(sync.db, "Store", Store)
 
     def transfer(*args, **kwargs):
@@ -190,10 +193,10 @@ def test_obs_sends_authenticated_connect_to_custom_proxy():
         store = sync.db.Store(config, proxy=proxy)
         try:
             store.client.max_retry_count = 0
-            with pytest.raises(OSError, match="407"):
+            with pytest.raises(Exception, match="407"):
                 store.latest()
         finally:
-            store.client.close()
+            store.close()
             server.shutdown()
             worker.join()
     expected = "Basic " + b64encode(f"user:{password}".encode()).decode()
@@ -240,7 +243,7 @@ def test_yellow_diagnostic_during_restore(client, monkeypatch):
             server.shutdown()
             worker.join()
     assert result.status_code == 200 and not result.json()["ok"]
-    assert "407" in result.text and "TCP 已连接" in result.text
+    assert "407" in result.text and "使用恢复客户端列举" in result.text
     assert all(secret not in result.text for secret in list(payload.values())[:4])
     assert jobs.job is running
     monkeypatch.setattr(jobs, "location", lambda **kwargs: {"zone": "blue"})
@@ -258,3 +261,26 @@ def test_diagnostic_deadline_preserves_stage_and_releases_lock(monkeypatch):
     report = jobs.diagnose("ak", "sk", None, "user", "pw")
     assert not report["ok"] and report["logs"][0] == "TLS"
     assert "25 秒" in report["logs"][-1] and not jobs.diagnostic_lock.locked()
+
+
+def test_authenticated_proxy_from_http_env(client, monkeypatch):
+    jobs = client.app.state.sync_jobs
+    monkeypatch.setattr(jobs, "location", lambda **kw: {"zone": "yellow"})
+    for key in ("https_proxy", "HTTPS_PROXY", "http_proxy"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://test-user:a%40b%2F%25@proxy.invalid:3128")
+    result = client.get("/api/sync/status")
+    address = result.json()["default_proxy_url"]
+    assert address == "http://proxy.invalid:3128"
+    assert (
+        result.json()["proxy_credentials_configured"] and "test-user" not in result.text
+    )
+    assert sync.restore_proxy(address, "", "") == (
+        "proxy.invalid",
+        3128,
+        "test-user",
+        "a@b/%",
+    )
+    with pytest.raises(ValueError):
+        sync.restore_proxy("http://other.invalid:3128", "", "")
+    assert sync.restore_proxy(address, "override", "pw")[2:] == ("override", "pw")

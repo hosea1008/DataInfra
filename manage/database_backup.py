@@ -729,29 +729,59 @@ class Store:
         import certifi
         from obs import ObsClient
 
+        cafile = ssl.get_default_verify_paths().cafile or certifi.where()
+        if proxy:
+            cafile = (
+                os.getenv("REQUESTS_CA_BUNDLE")
+                or os.getenv("CURL_CA_BUNDLE")
+                or os.getenv("SSL_CERT_FILE")
+                or certifi.where()
+            )
         self.bucket = config["OBS_BUCKET"]
         self.client = ObsClient(
             access_key_id=config["OBS_AK"],
             secret_access_key=config["OBS_SK"],
             server=config["OBS_ENDPOINT"],
-            ssl_verify=ssl.get_default_verify_paths().cafile or certifi.where(),
+            ssl_verify=cafile,
+            use_http_conns=bool(proxy),
+            trust_env=bool(proxy),
         )
-        if proxy is not None:
-            # Constructor proxy arguments also populate the SDK's process-wide OIDC
-            # defaults. Configure only this AK/SK client's HTTP CONNECT transport.
-            (
-                self.client.proxy_host,
-                self.client.proxy_port,
-                self.client.proxy_username,
-                self.client.proxy_password,
-            ) = proxy
+        if proxy:
+            from base64 import b64encode
+
+            from requests.adapters import HTTPAdapter
+
+            host, port, user, password = proxy
+            authority = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            proxy_url = f"http://{authority}"
+            token = b64encode(f"{user}:{password}".encode()).decode()
+
+            class RestoreAdapter(HTTPAdapter):
+                # Pin this job's proxy after Requests merges the environment. Only
+                # the proxy receives its credentials, including UTF-8 passwords.
+                def send(self, request, **kwargs):
+                    kwargs["proxies"] = {"http": proxy_url, "https": proxy_url}
+                    kwargs["verify"] = cafile
+                    return super().send(request, **kwargs)
+
+                def proxy_headers(self, proxy):
+                    return {"Proxy-Authorization": f"Basic {token}"}
+
+            session = self.client.session.session
+            for scheme in ("http://", "https://"):
+                session.adapters[scheme].close()
+                session.mount(scheme, RestoreAdapter())
             LOG.info(
-                "OBS 代理 %s:%s，网络读写超时 %s 秒，SDK 最多重试 %s 次",
-                self.client.proxy_host,
-                self.client.proxy_port,
+                "OBS 代理 %s，网络读写超时 %s 秒，SDK 最多重试 %s 次",
+                authority,
                 self.client.timeout,
                 self.client.max_retry_count,
             )
+
+    def close(self):
+        if self.client.use_http_conns:
+            self.client.session.session.close()
+        self.client.close()
 
     @staticmethod
     def check(response):
@@ -904,7 +934,7 @@ def main():
                 else:
                     restore(store, Path(tmp))
         finally:
-            store.client.close()
+            store.close()
 
 
 if __name__ == "__main__":

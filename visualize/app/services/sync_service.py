@@ -14,7 +14,7 @@ import time
 from base64 import b64encode
 from contextlib import closing
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import psycopg2
 
@@ -38,7 +38,39 @@ def obs_config(ak, sk):
     return cfg
 
 
+def environment_proxy():
+    for key in ("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"):
+        try:
+            url = urlsplit(os.getenv(key, ""))
+            if (
+                url.scheme == "http"
+                and url.hostname
+                and url.username
+                and url.password
+                and url.path in ("", "/")
+                and not url.query
+                and not url.fragment
+            ):
+                return (
+                    url.hostname,
+                    url.port or 80,
+                    unquote(url.username),
+                    unquote(url.password),
+                )
+        except ValueError:
+            continue
+    return None
+
+
+def proxy_address(proxy):
+    host, port = proxy[:2]
+    return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
+
+
 def restore_proxy(address, username, password):
+    saved = environment_proxy()
+    if address is None:
+        address = proxy_address(saved) if saved else DEFAULT_RESTORE_PROXY
     try:
         url = urlsplit(address)
         host, port = url.hostname, url.port
@@ -54,6 +86,8 @@ def restore_proxy(address, username, password):
         or any(c.isspace() or ord(c) < 32 for c in address)
     ):
         raise ValueError("请填写 HTTP 代理地址，用户名和密码请分别填写")
+    if not username and not password and saved and saved[:2] == (host, port or 80):
+        username, password = saved[2:]
     if not username.strip() or not password:
         raise ValueError("请填写代理用户名和密码")
     if ":" in username:
@@ -163,11 +197,14 @@ class SyncJobs:
             db.ROOT / ".env", require_keys=False, consume_env=False
         )
         location = self.location()
+        saved = environment_proxy() if location["zone"] == "yellow" else None
+        default_proxy = proxy_address(saved) if saved else DEFAULT_RESTORE_PROXY
         with self.lock:
             job = {**self.job, "logs": list(self.job["logs"])} if self.job else None
         return {
             **location,
-            "default_proxy_url": DEFAULT_RESTORE_PROXY
+            "proxy_credentials_configured": bool(saved),
+            "default_proxy_url": default_proxy
             if location["zone"] == "yellow"
             else None,
             "bucket": cfg["OBS_BUCKET"],
@@ -197,7 +234,7 @@ class SyncJobs:
         proxy = None
         if action == "restore":
             proxy = restore_proxy(
-                DEFAULT_RESTORE_PROXY if proxy_url is None else proxy_url,
+                proxy_url,
                 proxy_username,
                 proxy_password,
             )
@@ -224,7 +261,7 @@ class SyncJobs:
         if self.location(refresh=True)["zone"] != "yellow":
             raise ValueError("仅黄区支持代理连通性诊断")
         proxy = restore_proxy(
-            DEFAULT_RESTORE_PROXY if proxy_url is None else proxy_url,
+            proxy_url,
             proxy_username,
             proxy_password,
         )
@@ -315,7 +352,7 @@ class SyncJobs:
                         else:
                             db.restore(store, Path(tmp), panel_hook=self.panel_hook)
                 finally:
-                    store.client.close()
+                    store.close()
             state = "success"
         except Exception as exc:  # noqa: BLE001 -- report worker failures to the initiating panel
             message(f"同步失败：{exc}")

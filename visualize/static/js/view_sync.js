@@ -57,6 +57,8 @@ function render(data) {
   ui.ak.placeholder = data.ak_suffix ? "••••" + data.ak_suffix : "Access Key";
   ui.sk.placeholder = data.configured ? "••••••••" : "Secret Key";
   if (!blue && ui.proxyFields.hidden) ui.proxyUrl.value = data.default_proxy_url;
+  ui.proxyUser.required = ui.proxyPass.required = !data.proxy_credentials_configured;
+  ui.proxyUser.placeholder = ui.proxyPass.placeholder = data.proxy_credentials_configured ? "留空使用启动环境的代理凭据" : "";
   ui.proxyFields.hidden = blue;
   ui.proxyFields.disabled = blue || submitting;
   ui.action.textContent = blue ? "一键备份" : "一键恢复";
