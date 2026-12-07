@@ -713,7 +713,7 @@ def load_obs_config(path, *, require_keys=True, consume_env=True):
 class Store:
     prefix = "DataInfraDataBase/"
 
-    def __init__(self, config):
+    def __init__(self, config, *, proxy=None):
         import ssl
 
         import certifi
@@ -726,6 +726,15 @@ class Store:
             server=config["OBS_ENDPOINT"],
             ssl_verify=ssl.get_default_verify_paths().cafile or certifi.where(),
         )
+        if proxy is not None:
+            # Constructor proxy arguments also populate the SDK's process-wide OIDC
+            # defaults. Configure only this AK/SK client's HTTP CONNECT transport.
+            (
+                self.client.proxy_host,
+                self.client.proxy_port,
+                self.client.proxy_username,
+                self.client.proxy_password,
+            ) = proxy
 
     @staticmethod
     def check(response):

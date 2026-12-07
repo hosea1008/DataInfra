@@ -799,6 +799,8 @@ label { cursor: pointer; }
 .sync-fields { margin: 16px 0 4px; }
 .sync-fields label { display: grid; gap: 4px; width: min(250px, 100%); }
 .sync-fields input { padding: 7px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.sync-proxy { margin: 16px 0 0; padding: 0; min-width: 0; border: 0; }
+.sync-proxy .sync-fields { margin-top: 6px; }
 .sync-form button { display: block; margin-top: 12px; }
 .sync-error { color: var(--danger); }
 .sync-error:empty { display: none; }

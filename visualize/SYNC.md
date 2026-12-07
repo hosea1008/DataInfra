@@ -10,6 +10,8 @@
 
 ## 黄区
 
+恢复页通过 HTTP 代理访问 OBS。默认代理地址为 `http://szxmwg12-ga.huawei.com:8080`，可以修改。分别输入代理用户名和密码，密码中的 `@`、`:`、`%` 等字符按原样填写。浏览器可通过密码管理器保存并自动填充这两项。面板服务仅在本次恢复任务中使用代理凭据。蓝区备份直接连接 OBS。
+
 将完整仓库部署到 Docker 宿主机，在面板的 Python 环境安装 `visualize/requirements.txt`，按目标环境填写根目录的 `DBInfo.json`，从该环境运行 `start_visualize.sh`。面板进程需要操作本机 Docker 和目标挂载目录的权限。生产库容器为 `postgres16`，映射 `/efs-mi-east4-hpc/l00572796/BlueZoneDataPipelineDB`，测试库为 `postgres16_testenv`，映射 `/efs-mi-east4-hpc/l00572796/BludZoneDBTestEnv`。
 
 点击“一键恢复”并确认后，面板先下载两个归档、校验 SHA-256、备份文件和 WAL，再切换容器。下载和校验期间旧库继续服务。切换完成后，面板重建连接并分别执行 SQL 健康检查，成功才清理旧数据。切换或重连失败时回退旧库。面板和任务状态页在整个过程中持续运行。

@@ -9,8 +9,10 @@ import subprocess
 import tempfile
 import threading
 import time
+from base64 import b64encode
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import psycopg2
 
@@ -20,6 +22,30 @@ from manage import database_backup as db
 
 PROBES = ("7.150.2.73", "10.69.193.99")
 NAMES = {"postgres16": "production_env", "postgres16_testenv": "test_env"}
+DEFAULT_RESTORE_PROXY = "http://szxmwg12-ga.huawei.com:8080"
+
+
+def restore_proxy(address, username, password):
+    try:
+        url = urlsplit(address)
+        host, port = url.hostname, url.port
+    except ValueError:
+        raise ValueError("HTTP 代理地址或端口无效") from None
+    if (
+        url.scheme != "http"
+        or not host
+        or port == 0
+        or url.username is not None
+        or url.path not in ("", "/")
+        or any(c in address for c in "?#\\")
+        or any(c.isspace() or ord(c) < 32 for c in address)
+    ):
+        raise ValueError("请填写 HTTP 代理地址，用户名和密码请分别填写")
+    if not username.strip() or not password:
+        raise ValueError("请填写代理用户名和密码")
+    if ":" in username:
+        raise ValueError("HTTP Basic 代理用户名不能包含冒号")
+    return host, port or 80, username, password
 
 
 def detect_zone():
@@ -127,6 +153,9 @@ class SyncJobs:
             job = {**self.job, "logs": list(self.job["logs"])} if self.job else None
         return {
             **location,
+            "default_proxy_url": DEFAULT_RESTORE_PROXY
+            if location["zone"] == "yellow"
+            else None,
             "bucket": cfg["OBS_BUCKET"],
             "prefix": db.Store.prefix,
             "endpoint": cfg["OBS_ENDPOINT"],
@@ -135,13 +164,31 @@ class SyncJobs:
             "job": job,
         }
 
-    def start(self, action, ak, sk, confirmed):
+    def start(
+        self,
+        action,
+        ak,
+        sk,
+        confirmed,
+        proxy_url=None,
+        proxy_username="",
+        proxy_password="",
+    ):
         location = self.location(refresh=True)
         allowed = "backup" if location["zone"] == "blue" else "restore"
         if action != allowed:
             raise ValueError("当前区域不允许此操作")
         if action == "restore" and not confirmed:
             raise ValueError("请先确认替换黄区的两个数据库")
+        proxy = None
+        if action == "restore":
+            proxy = restore_proxy(
+                DEFAULT_RESTORE_PROXY if proxy_url is None else proxy_url,
+                proxy_username,
+                proxy_password,
+            )
+        elif proxy_url is not None or proxy_username or proxy_password:
+            raise ValueError("蓝区备份直连 OBS，请移除代理设置")
         cfg = db.load_obs_config(
             db.ROOT / ".env", require_keys=False, consume_env=False
         )
@@ -164,18 +211,25 @@ class SyncJobs:
                 "logs": [],
             }
             threading.Thread(
-                target=self.execute, args=(action, cfg), daemon=True
+                target=self.execute, args=(action, cfg, proxy), daemon=True
             ).start()
 
     def progress(self, label, percent):
         with self.lock:
             self.job.update(stage=label, percent=percent)
 
-    def execute(self, action, cfg):
+    def execute(self, action, cfg, proxy):
+        secrets = [cfg["OBS_AK"], cfg["OBS_SK"]]
+        if proxy:
+            username, password = proxy[2:]
+            basic_token = b64encode(f"{username}:{password}".encode()).decode()
+            secrets.extend((username, password, basic_token))
+        secrets.sort(key=len, reverse=True)
+
         def message(text):
-            for key in ("OBS_AK", "OBS_SK"):
-                if cfg[key]:
-                    text = text.replace(cfg[key], "••••")
+            for secret in secrets:
+                if secret:
+                    text = text.replace(secret, "••••")
             with self.lock:
                 self.job["logs"].append(time.strftime("%H:%M:%S ") + text)
                 self.job["logs"] = self.job["logs"][-100:]
@@ -197,7 +251,7 @@ class SyncJobs:
             )
             with (lock_dir / ".datainfra-database.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                store = db.Store(cfg)
+                store = db.Store(cfg, proxy=proxy)
                 try:
                     with tempfile.TemporaryDirectory(
                         dir=work_dir, prefix="datainfra-"

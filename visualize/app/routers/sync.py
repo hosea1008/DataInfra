@@ -12,6 +12,9 @@ class StartSync(BaseModel):
     action: Literal["backup", "restore"]
     ak: SecretStr = SecretStr("")
     sk: SecretStr = SecretStr("")
+    proxy_url: str | None = None
+    proxy_username: SecretStr = SecretStr("")
+    proxy_password: SecretStr = SecretStr("")
     confirmed: bool = False
 
 
@@ -39,6 +42,9 @@ def start(request: Request, body: StartSync):
             body.ak.get_secret_value(),
             body.sk.get_secret_value(),
             body.confirmed,
+            body.proxy_url,
+            body.proxy_username.get_secret_value(),
+            body.proxy_password.get_secret_value(),
         )
     except BlockingIOError as exc:
         raise HTTPException(409, detail=str(exc)) from exc

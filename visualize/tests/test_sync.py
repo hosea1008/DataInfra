@@ -1,5 +1,7 @@
 import time
-from threading import Event
+from base64 import b64encode
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -52,8 +54,8 @@ def test_web_job_survives_refresh(client, monkeypatch, tmp_path, zone):
     class Store:
         prefix = "DataInfraDataBase/"
 
-        def __init__(self, config):
-            cfg.append(config)
+        def __init__(self, config, *, proxy):
+            cfg.append((config, proxy))
             self.client = Mock()
 
     monkeypatch.setattr(sync.db, "Store", Store)
@@ -101,6 +103,24 @@ def test_web_job_survives_refresh(client, monkeypatch, tmp_path, zone):
         "ak": "temporary-key",
         "sk": "temporary-secret",
     }
+    credentials = {"proxy_username": "proxy-tester", "proxy_password": "p@ss:/%?# 密"}
+    if zone == "yellow":
+        assert data.json()["default_proxy_url"] == sync.DEFAULT_RESTORE_PROXY
+        for invalid in (
+            {},
+            {"proxy_username": "tester"},
+            {**credentials, "proxy_url": "http://user:secret@localhost/"},
+        ):
+            assert (
+                client.post("/api/sync/start", json={**payload, **invalid}).status_code
+                == 400
+            )
+        payload.update(credentials)
+    else:
+        assert (
+            client.post("/api/sync/start", json={**payload, **credentials}).status_code
+            == 400
+        )
     assert (
         client.post(
             "/api/sync/start", headers={"Origin": "https://other.invalid"}, json=payload
@@ -130,6 +150,55 @@ def test_web_job_survives_refresh(client, monkeypatch, tmp_path, zone):
     assert data.json()["job"]["state"] == "success"
     assert all(client.get("/api/health").json()["envs"].values())
     assert secret not in data.text and "temporary-secret" not in data.text
-    assert cfg[0]["OBS_SK"] == "temporary-secret" and (
+    config, proxy = cfg[0]
+    if zone == "yellow":
+        assert proxy == ("szxmwg12-ga.huawei.com", 8080, *credentials.values())
+        assert all(value not in data.text for value in credentials.values())
+    else:
+        assert proxy is None
+    assert config["OBS_SK"] == "temporary-secret" and (
         tmp_path / ".env"
     ).read_text().endswith(secret)
+
+
+def test_obs_sends_authenticated_connect_to_custom_proxy():
+    from obs.loadtoken import OIDC
+
+    tunnels = []
+
+    class Proxy(BaseHTTPRequestHandler):
+        def do_CONNECT(self):
+            tunnels.append((self.path, self.headers.get("Proxy-Authorization")))
+            self.send_error(407)
+
+        def log_message(self, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Proxy) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        password = "p@ss:/%?# 密"
+        proxy = sync.restore_proxy(
+            f"http://127.0.0.1:{server.server_port}", "user", password
+        )
+        config = {
+            "OBS_BUCKET": "fixture",
+            "OBS_ENDPOINT": "https://obs.invalid",
+            "OBS_AK": "fixture-ak",
+            "OBS_SK": "fixture-sk",
+        }
+        store = sync.db.Store(config, proxy=proxy)
+        try:
+            store.client.max_retry_count = 0
+            with pytest.raises(OSError, match="407"):
+                store.latest()
+        finally:
+            store.client.close()
+            server.shutdown()
+            worker.join()
+    expected = "Basic " + b64encode(f"user:{password}".encode()).decode()
+    assert tunnels and all(
+        target.endswith("obs.invalid:443") and auth == expected
+        for target, auth in tunnels
+    )
+    assert OIDC._proxy_password != password

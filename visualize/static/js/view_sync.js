@@ -11,17 +11,24 @@ function build() {
   const ak = el("input", {type: "password", autocomplete: "off", spellcheck: "false"});
   const sk = el("input", {type: "password", autocomplete: "new-password", spellcheck: "false"});
   const creds = el("span", {class: "sync-probes"});
+  const proxyUrl = el("input", {type: "url", name: "proxy_url", required: "", spellcheck: "false"});
+  const proxyUser = el("input", {type: "text", name: "username", autocomplete: "section-obsproxy username", required: "", spellcheck: "false"});
+  const proxyPass = el("input", {type: "password", name: "password", autocomplete: "section-obsproxy current-password", required: ""});
+  const proxyFields = el("fieldset", {class: "sync-proxy", hidden: "", disabled: ""},
+    el("legend", {text: "访问 OBS 的 HTTP 代理"}),
+    el("div", {class: "sync-fields"}, el("label", {}, "代理地址", proxyUrl),
+      el("label", {}, "代理用户名", proxyUser), el("label", {}, "代理密码", proxyPass)));
   const action = el("button", {type: "submit", class: "btn btn-primary", disabled: "", text: "等待区域判定"});
   const error = el("p", {role: "alert", class: "sync-error"});
   const state = el("strong", {text: "暂无任务"});
   const stage = el("span");
   const progress = el("progress", {max: 100, "aria-label": "当前步骤进度"});
   const logs = el("pre", {class: "sync-logs", "aria-label": "任务日志"});
-  const form = el("form", {class: "card sync-form", onsubmit: submit},
+  const form = el("div", {class: "card sync-form"},
     el("h2", {class: "card-title", text: "同步操作"}),
     el("div", {}, dest, endpoint),
     el("div", {class: "sync-fields"}, el("label", {}, "OBS AK", ak), el("label", {}, "OBS SK", sk)),
-    creds, error, action);
+    creds, el("form", {method: "post", autocomplete: "on", onsubmit: submit}, proxyFields, error, action));
   replaceChildren(panel,
     el("section", {class: "card"},
       el("h2", {class: "card-title", text: "黄蓝区同步"}),
@@ -30,7 +37,8 @@ function build() {
     form, el("section", {class: "card"}, el("h2", {class: "card-title", text: "任务状态"}),
       el("div", {class: "sync-location"}, state, stage), progress, logs));
   progress.hidden = logs.hidden = true;
-  return {zone, probes, dest, endpoint, ak, sk, creds, action, error, state, stage, progress, logs};
+  return {zone, probes, dest, endpoint, ak, sk, creds, proxyFields, proxyUrl, proxyUser, proxyPass,
+    action, error, state, stage, progress, logs};
 }
 
 function render(data) {
@@ -45,6 +53,9 @@ function render(data) {
   ui.creds.textContent = data.configured ? "已加载服务端凭据。留空即可使用，输入新凭据仅对本次有效。" : "请填写本次操作的 OBS 凭据。";
   ui.ak.placeholder = data.ak_suffix ? "••••" + data.ak_suffix : "Access Key";
   ui.sk.placeholder = data.configured ? "••••••••" : "Secret Key";
+  if (!blue && ui.proxyFields.hidden) ui.proxyUrl.value = data.default_proxy_url;
+  ui.proxyFields.hidden = blue;
+  ui.proxyFields.disabled = blue || busy || submitting;
   ui.action.textContent = blue ? "一键备份" : "一键恢复";
   ui.action.className = blue ? "btn btn-primary" : "btn btn-danger";
   ui.action.disabled = ui.ak.disabled = ui.sk.disabled = busy || submitting;
@@ -82,6 +93,16 @@ async function poll() {
   }
 }
 
+async function rememberProxyCredentials(username, password) {
+  // The form submits with fetch, so browsers may not see a login navigation.
+  if (!window.isSecureContext || !window.PasswordCredential || !navigator.credentials?.store) return;
+  try {
+    await navigator.credentials.store(new PasswordCredential({id: username, password}));
+  } catch {
+    // The browser or user may decline to save these credentials.
+  }
+}
+
 async function submit(event) {
   event.preventDefault();
   if (!current || ui.action.disabled || submitting) return;
@@ -94,8 +115,12 @@ async function submit(event) {
   if (restore && !window.confirm("将用最新完整备份替换黄区生产库和测试库。切换时两个数据库会短暂离线。确认恢复？")) return;
   submitting = ui.action.disabled = true;
   try {
-    await api.syncStart({action: restore ? "restore" : "backup", ak, sk, confirmed: restore});
+    const body = {action: restore ? "restore" : "backup", ak, sk, confirmed: restore};
+    if (restore) Object.assign(body, {proxy_url: ui.proxyUrl.value.trim(),
+      proxy_username: ui.proxyUser.value, proxy_password: ui.proxyPass.value});
+    await api.syncStart(body);
     ui.ak.value = ui.sk.value = "";
+    if (restore) void rememberProxyCredentials(body.proxy_username, body.proxy_password);
   } catch (err) { ui.error.textContent = err.message; }
   finally { submitting = false; await poll(); }
 }
