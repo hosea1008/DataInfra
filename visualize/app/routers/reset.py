@@ -5,6 +5,8 @@ router translates its ResetValidationError into HTTP 400 and ResetConfigError
 into HTTP 500.
 """
 
+import errno
+
 from fastapi import APIRouter, HTTPException, Request
 
 from app.db import PoolManager
@@ -50,3 +52,10 @@ def post_reset_execute(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except reset_service.ResetConfigError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except OSError as exc:
+        if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise HTTPException(
+                status_code=507,
+                detail="重置临时工作盘空间或配额不足，本次重置已回滚。",
+            ) from exc
+        raise

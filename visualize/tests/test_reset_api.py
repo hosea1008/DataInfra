@@ -13,6 +13,7 @@ assertions re-seed what they need (legacy_junk) instead of assuming the
 initial state.
 """
 
+import errno
 from contextlib import contextmanager
 
 import psycopg2
@@ -329,6 +330,29 @@ def test_execute_is_rerunnable(client):
                             "OR has_any_column_privilege(%s,'INSERT,UPDATE')",
                             (f"public.{table}", f"public.{table}"))
                 assert cur.fetchone() == (False,), table
+
+
+def test_execute_rollover_uses_work_disk_and_reports_full_disk(client, monkeypatch, tmp_path):
+    plan = _plan(client, ["ds_alpha"], 1)
+    payload = {"dataset_names": ["ds_alpha"], "n": 1, "lerobot_uuids": plan["lerobot_uuids"]}
+    monkeypatch.setenv("DB_BACKUP_WORK_DIR", str(tmp_path))
+    monkeypatch.setattr(reset_service, "_SPOOL_MAX_BYTES", 1)
+    with _db("test") as conn, conn.cursor() as cur:
+        cur.execute("CREATE TABLE reset_rollback_marker (id int)")
+
+    def full_disk(*args, **kwargs):
+        assert kwargs["dir"] == str(tmp_path)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reset_service.tempfile, "TemporaryFile", full_disk)
+        resp = client.post("/api/reset/execute", json=payload)
+    assert resp.status_code == 507
+    assert "已回滚" in resp.json()["detail"]
+    with _db("test") as conn, conn.cursor() as cur:
+        assert "reset_rollback_marker" in fetch_table_names(cur)
+    assert client.post("/api/reset/execute", json=payload).status_code == 200
+    assert not list(tmp_path.iterdir())
 
 
 def test_env_targets_equal_compares_host_port_dbname():

@@ -10,6 +10,7 @@ mid-reset failure never leaves a half-built schema. Recreated tables carry
 columns, types, nullability and defaults only - no PK/UNIQUE/index/FKs.
 """
 
+import os
 import tempfile
 import time
 from dataclasses import dataclass
@@ -273,7 +274,10 @@ def _copy_table(channels: _Cursors, table: str, uuids: list[str] | None) -> int:
             " TO STDOUT (FORMAT csv)",
             (uuids,),
         ).decode()
-    with tempfile.SpooledTemporaryFile(max_size=_SPOOL_MAX_BYTES) as buf:
+    # Large COPY payloads spill onto the panel's working disk when configured.
+    with tempfile.SpooledTemporaryFile(
+        max_size=_SPOOL_MAX_BYTES, dir=os.getenv("DB_BACKUP_WORK_DIR") or None
+    ) as buf:
         pcur.copy_expert(copy_out, buf)
         buf.seek(0)
         copy_in = (
