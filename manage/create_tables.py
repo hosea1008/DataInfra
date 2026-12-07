@@ -52,6 +52,7 @@ TABLES = {
         ("left_cam_name", "text", ""),
         ("right_cam_name", "text", ""),
         ("cam_name_list", "jsonb", "DEFAULT '[]'::jsonb"),
+        ("y_zone_data_root", "text", ""),
     ],
     "status_statistic": [
         ("download_finish", "bigint", "NOT NULL DEFAULT 0 CHECK (download_finish >= 0)"),
@@ -68,6 +69,7 @@ TABLES = {
         ("origin_video_duration_s", "double precision", "NOT NULL CHECK (origin_video_duration_s >= 0)"),
         ("origin_video_frame_count", "integer", "NOT NULL CHECK (origin_video_frame_count >= 0)"),
         ("origin_task_desc", "text", ""),
+        ("exported_versions", "jsonb", "DEFAULT '[]'::jsonb"),
         ("has_wrist_cam", "boolean", ""),
         ("has_body", "boolean", ""),
         ("dataset_type", "character varying(64)", ""),
@@ -138,8 +140,14 @@ def migrate_registration_columns(cur, table, columns):
     changes = []
     for name, dtype, extra in columns:
         if name not in actual:
-            if (table, name) == ("data", "origin_task_desc"):
-                changes.append(sql.SQL("ADD COLUMN {} {}").format(sql.Identifier(name), sql.SQL(dtype)))
+            if (table, name) in {
+                ("data", "origin_task_desc"),
+                ("data", "exported_versions"),
+                ("lerobot_episode", "y_zone_data_root"),
+            }:
+                changes.append(sql.SQL("ADD COLUMN {} {} {}").format(
+                    sql.Identifier(name), sql.SQL(dtype), sql.SQL(extra)
+                ))
                 continue
             raise ValueError(f"public.{table} 缺少列 {name}")
         typ, required, default = actual[name]

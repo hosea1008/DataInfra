@@ -63,7 +63,8 @@ CREATE TABLE data (
     s_step_a_v_1_c_score     numeric,
     s_step_a_v_1_c_label     text,
     s_step_a_v_2_c_score     numeric,
-    s_step_b_v_1_c_tag       text
+    s_step_b_v_1_c_tag       text,
+    exported_versions        jsonb DEFAULT '[]'::jsonb
 );
 
 CREATE TABLE step_key (

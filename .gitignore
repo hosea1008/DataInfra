@@ -1,5 +1,6 @@
 # Secrets
 DBInfo.json
+/.env
 
 # Python
 __pycache__/
@@ -21,3 +22,6 @@ log/
 
 # OS
 .DS_Store
+
+# Local dataset exports
+/exports/

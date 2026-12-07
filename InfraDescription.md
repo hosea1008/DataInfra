@@ -30,6 +30,7 @@ lerobot_episode表:  记录lerobot的一些信息以及从lerobot到episode的�
     top_cam_name lerobot的头部相机文件夹名，从videos目录下的子目录名获得，这里指的是存放头部相机的视频的子目录名。不同lerobot有可能不一样
     left_cam_name lerobot的左手相机文件夹名 lerobot的左手腕相机文件夹名，从videos目录下的子目录名获得，这里指的是存放头部相机的视频的子目录名。不同lerobot有可能不一样，也有可能没有腕部相机则为空
     right_cam_name lerobot的右手相机文件夹名 lerobot的右手腕相机文件夹名，从videos目录下的子目录名获得，这里指的是存放头部相机的视频的子目录名。不同lerobot有可能不一样，也有可能没有腕部相机则为空
+    y_zone_data_root TEXT，可为空，记录该数据集在 Y 区的根目录
     cam_name_list jsonb default '[]'::jsonb lerobot有的相机文件夹名列表，也就是videos目录下的所有子目录名
 
 status_statistic表: 只有一行，里面是count，记录每个步骤的完成数（多少个lerobot完成了某个步骤）
@@ -49,6 +50,7 @@ data表： 规模巨大，每一行是一个episode
     origin_video_fps  该episode的视频原始fps
     origin_video_duration_s 该episode的视频原始时长，单位秒
     origin_video_frame_count INT4 NOT NULL，该episode的视频原始帧数
+    exported_versions JSONB DEFAULT '[]'::jsonb，记录该 episode 的导出时间历史
     origin_task_desc TEXT，该 episode 的原始任务描述，可为空
     has_wrist_cam  该episode是否有腕部相机
     has_body 该episode是否有身体数据
