@@ -789,3 +789,19 @@ label { cursor: pointer; }
 .dataset-path-label { display: block; color: var(--text-muted); font-size: 11px; margin-bottom: 3px; }
 .dataset-path-text { display: inline; font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: normal; overflow-wrap: anywhere; word-break: normal; user-select: text; }
 .dataset-path-unresolved { color: var(--warning); }
+
+/* 黄蓝区同步 */
+.sync-location, .sync-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.sync-zone { padding: 4px 10px; border-radius: var(--radius-sm); }
+.sync-zone[data-zone="blue"] { color: var(--primary); background: var(--primary-soft); }
+.sync-zone[data-zone="yellow"] { color: var(--warning); background: var(--warning-soft); }
+.sync-probes { color: var(--text-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.sync-fields { margin: 16px 0 4px; }
+.sync-fields label { display: grid; gap: 4px; width: min(250px, 100%); }
+.sync-fields input { padding: 7px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.sync-form button { display: block; margin-top: 12px; }
+.sync-error { color: var(--danger); }
+.sync-error:empty { display: none; }
+#tab-sync progress { width: min(600px,100%); margin-top: 10px; accent-color: var(--primary); }
+.sync-logs { max-height: 230px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: 12px; background: var(--surface-alt); border-radius: var(--radius-sm); }

@@ -51,6 +51,7 @@ class PoolManager:
 
     def __init__(self) -> None:
         self._pools: dict[str, ThreadedConnectionPool] = {}
+        self._maintenance = False
         self._errors: dict[str, Exception] = {}
         self._lock = threading.Lock()
 
@@ -60,15 +61,15 @@ class PoolManager:
         On creation failure the exception is stored (see ``pool_error``) and
         re-raised; the manager itself is not poisoned.
         """
-        pool = self._pools.get(env)
-        if pool is not None:
-            return pool
         with self._lock:
+            if self._maintenance:
+                raise psycopg2.OperationalError("黄区数据库正在切换")
             pool = self._pools.get(env)
             if pool is not None:
                 return pool
             try:
                 params = get_conn_params(env)
+                params.setdefault("connect_timeout", 4)
                 params["options"] = _ENV_OPTIONS[env]
                 pool = ThreadedConnectionPool(MIN_CONN, MAX_CONN, **params)
             except Exception as exc:
@@ -93,12 +94,15 @@ class PoolManager:
         try:
             yield conn
         except Exception:
-            conn.rollback()
+            if not conn.closed:
+                conn.rollback()
             raise
         else:
             conn.commit()
         finally:
-            pool.putconn(conn)
+            with self._lock:
+                if not pool.closed:
+                    pool.putconn(conn, close=bool(conn.closed))
 
     @contextmanager
     def cursor(self, env: str, dict_cursor: bool = False) -> Iterator[PgCursor]:
@@ -129,6 +133,14 @@ class PoolManager:
             return True
         except (ConfigError, psycopg2.Error):
             return False
+
+    def set_maintenance(self, active: bool) -> None:
+        with self._lock:
+            self._maintenance = active
+            if active:
+                for pool in self._pools.values():
+                    pool.closeall()
+                self._pools.clear()
 
     def close_all(self) -> None:
         """Close every created pool. Errors recorded earlier are kept."""

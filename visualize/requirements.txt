@@ -2,6 +2,7 @@
 fastapi==0.162.4
 uvicorn[standard]==0.54.0
 psycopg2-binary==2.9.13
+esdk-obs-python==3.26.6
 
 # 测试依赖（运行 visualize/tests 时安装）
 pytest==9.2.0

@@ -21,6 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 
 from app.db import PoolManager
+from app.services.sync_service import SyncJobs
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -32,6 +33,7 @@ ROUTER_MODULES = (
     "app.routers.stats",
     "app.routers.versions",
     "app.routers.reset",
+    "app.routers.sync",
 )
 
 
@@ -40,6 +42,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Create the PoolManager on startup; close all pools on shutdown."""
     pools = PoolManager()
     app.state.pools = pools
+    app.state.sync_jobs = SyncJobs(pools)
     yield
     pools.close_all()
 

@@ -17,6 +17,7 @@ import time
 import unicodedata
 import uuid
 from collections import deque
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,21 +27,30 @@ MOUNT = "/var/lib/postgresql"
 LOG = logging.getLogger("datainfra")
 
 
+progress_observer = ContextVar("progress_observer", default=None)
+
+
 class Progress:
     """Render live frames only on a terminal and log one result per step."""
 
     def __init__(self, label):
         self.label = label
         self.percent = None
+        self.observe = progress_observer.get()
         self.stop = threading.Event()
         self.thread = None
 
     def update(self, done, total, elapsed=None):
         if total and total > 0:
-            self.percent = min(100, max(0, int(100 * done / total)))
+            value = min(100, max(0, int(100 * done / total)))
+            if self.observe and self.percent != value:
+                self.observe(self.label, value)
+            self.percent = value
 
     def __enter__(self):
         self.start = time.monotonic()
+        if self.observe:
+            self.observe(self.label, None)
         fd = os.environ.get("DATAINFRA_PROGRESS_FD")
         self.fd = (
             int(fd) if fd else (sys.stderr.fileno() if sys.stderr.isatty() else None)
@@ -95,14 +105,17 @@ def capture(*args):
 def run(label, *args, env=None):
     tail = deque(maxlen=5)
     warnings = deque(maxlen=5)
-    with Progress(label) as progress, subprocess.Popen(
-        args,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-    ) as proc:
+    with (
+        Progress(label) as progress,
+        subprocess.Popen(
+            args,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        ) as proc,
+    ):
         try:
             for line in proc.stdout:
                 line = line.strip()
@@ -208,7 +221,9 @@ def online_backup(name, work, rate):
     version = sql("SHOW server_version_num")
     image = docker_info(info["Image"])
     image_ref = next(iter(image.get("RepoDigests") or []), info["Config"]["Image"])
-    LOG.info("%s 镜像 %s，PGDATA %s，数据库在线复制限速 %s/s", name, image_ref, pgdata, rate)
+    LOG.info(
+        "%s 镜像 %s，PGDATA %s，数据库在线复制限速 %s/s", name, image_ref, pgdata, rate
+    )
     approx = int(sql("SELECT sum(pg_database_size(datname)) FROM pg_database"))
     free = shutil.disk_usage(work).free
     if free < 2 * approx + (128 << 20):
@@ -249,9 +264,6 @@ def online_backup(name, work, rate):
         "/backup",
         label=f"{name} 校验文件与恢复所需 WAL",
     )
-    archive = work / (name + ".tar.gz")
-    run(f"{name} 压缩", "tar", "-czf", str(archive), "-C", str(folder), ".")
-    shutil.rmtree(folder)
     return {
         "name": name,
         "image": image_ref,
@@ -260,8 +272,6 @@ def online_backup(name, work, rate):
         "pgdata": str(relative),
         "version": version,
         "user": user,
-        "size": archive.stat().st_size,
-        "sha256": digest(archive),
     }
 
 
@@ -271,20 +281,35 @@ def backup(store, work, rate):
             live = Path(mount["Source"]).resolve()
             if live == work.resolve() or live in work.resolve().parents:
                 raise ValueError("临时目录不能放在运行中的数据库挂载内")
+    return publish_backup(
+        store,
+        work,
+        lambda name: online_backup(name, work, rate),
+        capture("docker", "info", "--format", "{{.ID}}"),
+        format_version=1,
+    )
+
+
+def publish_backup(store, work, copy_cluster, source_engine=None, *, format_version=2):
     stamp = (
         datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         + "-"
         + uuid.uuid4().hex[:8]
     )
     manifest = {
-        "format": 1,
+        "format": format_version,
         "id": stamp,
-        "source_engine": capture("docker", "info", "--format", "{{.ID}}"),
+        "source_engine": source_engine,
         "instances": [],
     }
     for name in INSTANCES:
-        entry = online_backup(name, work, rate)
-        store.upload(work / (name + ".tar.gz"), stamp)
+        entry = copy_cluster(name)
+        folder = work / name
+        archive = work / (name + ".tar.gz")
+        run(f"{name} 压缩", "tar", "-czf", str(archive), "-C", str(folder), ".")
+        shutil.rmtree(folder)
+        entry.update(size=archive.stat().st_size, sha256=digest(archive))
+        store.upload(archive, stamp)
         manifest["instances"].append(entry)
         (work / (name + ".tar.gz")).unlink()
     # Only this last object makes the pair eligible for restore.
@@ -296,7 +321,8 @@ def backup(store, work, rate):
 
 def ensure_image(entry):
     ref = entry["image"]
-    image_id = entry["image_id"]
+    direct = not entry.get("image_id")
+    image_id = entry.get("image_id") or ref
     if subprocess.run(
         ["docker", "image", "inspect", image_id],
         check=False,
@@ -305,8 +331,25 @@ def ensure_image(entry):
     ).returncode:
         run("获取备份所用镜像", "docker", "pull", ref)
     image = json.loads(capture("docker", "image", "inspect", image_id))[0]
-    if image["Id"] != image_id or image["Architecture"] != entry["architecture"]:
+    if (entry.get("image_id") and image["Id"] != image_id) or image[
+        "Architecture"
+    ] != entry["architecture"]:
         raise ValueError("数据库镜像与备份不同")
+    if direct:
+        binary_version = capture(
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--entrypoint",
+            "postgres",
+            image["Id"],
+            "--version",
+        )
+        if not re.search(r"\b" + re.escape(ref.split(":")[1]) + r"\b", binary_version):
+            raise ValueError("目标镜像内的 PostgreSQL 版本与源库不一致")
+    entry["image_id"] = image["Id"]
     host_arch = capture("docker", "version", "--format", "{{.Server.Arch}}")
     if image["Architecture"] != host_arch:
         raise ValueError(
@@ -320,9 +363,11 @@ def unpack(archive, dest):
 
     dest.mkdir(mode=0o700, parents=True)
     size = archive.stat().st_size
-    with Progress(f"{archive.name} 解压") as progress, archive.open(
-        "rb"
-    ) as stream, tarfile.open(fileobj=stream, mode="r|gz") as tar:
+    with (
+        Progress(f"{archive.name} 解压") as progress,
+        archive.open("rb") as stream,
+        tarfile.open(fileobj=stream, mode="r|gz") as tar,
+    ):
         for member in tar:
             path = Path(member.name)
             if path.is_absolute() or ".." in path.parts:
@@ -473,7 +518,8 @@ def cleanup_old(state):
             run("清理旧容器 " + name, "docker", "rm", prior)
 
 
-def restore(store, work):
+def restore(store, work, panel_hook=None):
+    panel = panel_hook or visualize
     if not TARGET_PARENT.is_dir():
         raise ValueError(f"目标存储目录尚未挂载或无法访问：{TARGET_PARENT}")
     # Sibling staging permits same-filesystem rename and rollback of both fixed paths.
@@ -489,7 +535,11 @@ def restore(store, work):
         if state["engine"] != capture("docker", "info", "--format", "{{.ID}}"):
             raise RuntimeError(f"暂存目录属于另一台 Docker 主机：{stage}")
         if state["phase"] == "switch":
+            if panel_hook:
+                panel("preflight")
             rollback(state, stage)
+            if panel_hook:
+                panel("resume")
         elif state["phase"] == "committed":
             cleanup_old(state)
             shutil.rmtree(stage)
@@ -508,10 +558,20 @@ def restore(store, work):
         raise ValueError("请在目标环境运行恢复脚本，源和目标 Docker 实例必须不同")
     if (
         manifest["id"] != stamp
-        or manifest["format"] != 1
+        or manifest["format"] not in (1, 2)
         or sorted(e["name"] for e in manifest["instances"]) != sorted(INSTANCES)
     ):
         raise ValueError("备份完成清单与所选版本或两个实例不一致")
+    if manifest["format"] == 2:
+        if not manifest["source_engine"] and panel_hook is None:
+            raise ValueError("请通过黄区面板恢复此直连备份，以核对目标区域")
+        for entry in manifest["instances"]:
+            version = int(entry["version"])
+            if (
+                entry.get("image_id")
+                or entry["image"] != f"postgres:{version // 10000}.{version % 10000}"
+            ):
+                raise ValueError("直连备份需要使用与源库版本一致的官方 PostgreSQL 镜像")
     LOG.info("最新完整备份 %s", stamp)
     names = local_containers()
     state = {
@@ -555,7 +615,7 @@ def restore(store, work):
     try:
         for entry in manifest["instances"]:
             prepare_restore(store, work, stamp, entry, stage / entry["name"])
-        visualize("preflight")
+        panel("preflight")
         state["phase"] = "switch"
         state_file(journal, state)
         for entry in manifest["instances"]:
@@ -597,12 +657,16 @@ def restore(store, work):
                 entry["image_id"],
             )
             await_database(name, entry["user"])
-        visualize("start")
+        panel("start")
         state["phase"] = "committed"
         state_file(journal, state)
     except BaseException:
         if state["phase"] == "switch":
+            if panel_hook:
+                panel("preflight")
             rollback(state, stage)
+            if panel_hook:
+                panel("resume")
         elif state["phase"] == "committed":
             raise
         shutil.rmtree(stage)
@@ -612,7 +676,7 @@ def restore(store, work):
     LOG.info("两个新库及可视化检查通过，已清理本次切换的旧数据")
 
 
-def load_obs_config(path):
+def load_obs_config(path, *, require_keys=True, consume_env=True):
     config = {
         "OBS_AK": "",
         "OBS_SK": "",
@@ -637,9 +701,11 @@ def load_obs_config(path):
             if value:
                 config[key] = value
     for key, value in config.items():
-        config[key] = os.environ.pop(key, "") or value
+        config[key] = (
+            os.environ.pop(key, "") if consume_env else os.getenv(key)
+        ) or value
     missing = [key for key, value in config.items() if not value]
-    if missing:
+    if require_keys and missing:
         raise ValueError(f"请在 {path} 或环境变量中配置 {', '.join(missing)}")
     return config
 
@@ -650,6 +716,7 @@ class Store:
     def __init__(self, config):
         import ssl
 
+        import certifi
         from obs import ObsClient
 
         self.bucket = config["OBS_BUCKET"]
@@ -657,7 +724,7 @@ class Store:
             access_key_id=config["OBS_AK"],
             secret_access_key=config["OBS_SK"],
             server=config["OBS_ENDPOINT"],
-            ssl_verify=ssl.get_default_verify_paths().cafile or True,
+            ssl_verify=ssl.get_default_verify_paths().cafile or certifi.where(),
         )
 
     @staticmethod

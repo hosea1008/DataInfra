@@ -8,7 +8,10 @@ import * as statsView from "./view_stats.js";
 import * as datasetPathsView from "./view_dataset_paths.js";
 import * as resetView from "./view_reset.js";
 
+import * as syncView from "./view_sync.js";
+
 const VIEWS = {
+  sync: syncView,
   versions: versionsView,
   tables: tablesView,
   stats: statsView,
@@ -68,3 +71,4 @@ async function initHealth() {
 
 initTabs();
 initHealth();
+window.setInterval(() => { if (!document.hidden) initHealth(); }, 15000);

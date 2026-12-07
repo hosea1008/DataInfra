@@ -1,0 +1,49 @@
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, SecretStr
+
+router = APIRouter(prefix="/api/sync", tags=["sync"])
+
+
+class StartSync(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["backup", "restore"]
+    ak: SecretStr = SecretStr("")
+    sk: SecretStr = SecretStr("")
+    confirmed: bool = False
+
+
+@router.get("/status")
+def status(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return request.app.state.sync_jobs.status()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+
+
+@router.post("/start", status_code=202)
+def start(request: Request, body: StartSync):
+    origin = request.headers.get("origin")
+    if (
+        origin
+        and urlsplit(origin).netloc != request.headers.get("host")
+        or request.headers.get("sec-fetch-site") == "cross-site"
+    ):
+        raise HTTPException(403, detail="请从当前面板发起操作")
+    try:
+        request.app.state.sync_jobs.start(
+            body.action,
+            body.ak.get_secret_value(),
+            body.sk.get_secret_value(),
+            body.confirmed,
+        )
+    except BlockingIOError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    return {"accepted": True}
